@@ -1,0 +1,1465 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tomato Live — Ops &amp; Tracking Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            tomato: {
+              400: '#ff6b57',
+              500: '#ef4444',
+              600: '#dc2626',
+            },
+            panel: '#111827',
+            surface: '#0b0f19',
+          },
+          fontFamily: {
+            sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+          },
+        },
+      },
+    };
+  </script>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <style>
+    body {
+      background-color: #070b14;
+      background-image:
+        radial-gradient(circle at 12% 10%, rgba(239, 68, 68, 0.12), transparent 34%),
+        radial-gradient(circle at 88% 85%, rgba(16, 185, 129, 0.08), transparent 30%);
+    }
+    .leaflet-container {
+      background: #0f172a;
+      font-family: ui-sans-serif, system-ui, sans-serif;
+    }
+    /* Dark-mode styling for standard OpenStreetMap tiles without needing API keys */
+    .leaflet-tile-pane {
+      filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(88%) saturate(85%);
+    }
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: rgba(15, 23, 42, 0.6);
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.45);
+      border-radius: 9999px;
+    }
+    .marker-pulse {
+      animation: pulse-ring 1.8s ease-out infinite;
+    }
+    @keyframes pulse-ring {
+      0% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.65); }
+      70% { box-shadow: 0 0 0 12px rgba(34, 211, 238, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0); }
+    }
+    .marker-pulse-active {
+      animation: pulse-ring-tomato 1.5s ease-out infinite;
+    }
+    @keyframes pulse-ring-tomato {
+      0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.75); }
+      70% { box-shadow: 0 0 0 14px rgba(239, 68, 68, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+    }
+  </style>
+</head>
+<body class="text-slate-100 min-h-screen flex flex-col">
+  <!-- Top Header -->
+  <header class="border-b border-slate-800/80 bg-slate-950/80 backdrop-blur-md sticky top-0 z-[1000]">
+    <div class="max-w-[1600px] mx-auto px-4 lg:px-6 h-14 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-red-500 to-orange-500 flex items-center justify-center shadow-lg shadow-red-500/20 text-base">
+          🍅
+        </div>
+        <div>
+          <h1 class="font-bold text-sm lg:text-base tracking-tight leading-none flex items-center gap-2">
+            Tomato Live
+            <span class="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30">Ops Console</span>
+          </h1>
+          <p class="text-[11px] text-slate-400 mt-0.5">Hyderabad Dispatch · SSE Tracking · Grounded AI Support</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <div id="sse-status-pill" class="flex items-center gap-1.5 text-[11px] font-mono px-2.5 py-1 rounded-full bg-slate-900 border border-slate-700/80 text-slate-400">
+          <span id="sse-status-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+          <span id="sse-status-text">SSE IDLE</span>
+        </div>
+        <a href="/docs" target="_blank" class="hidden sm:inline-flex items-center text-xs text-slate-300 hover:text-white px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/80 transition">
+          OpenAPI ↗
+        </a>
+        <button id="btn-reset" class="text-xs text-slate-300 hover:text-white px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/80 transition">
+          Reset
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast / Alert Bar -->
+  <div id="toast-container" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[1200] flex flex-col gap-2 pointer-events-none max-w-lg w-[92vw]"></div>
+
+  <!-- Main 3-Column Operations Grid -->
+  <main class="max-w-[1600px] w-full mx-auto px-4 lg:px-6 py-4 flex-1 grid grid-cols-1 xl:grid-cols-12 gap-4 min-h-0">
+
+    <!-- PANEL 1: Simulation & Quick Lifecycle Controls (Left) -->
+    <section class="xl:col-span-3 flex flex-col gap-3">
+      <!-- Food Menu & Cart Card -->
+      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 flex flex-col gap-2.5 shadow-xl">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Food Menu &amp; Cart</h2>
+          <span id="cart-total-badge" class="text-xs font-mono font-bold text-amber-300">₹280</span>
+        </div>
+
+        <div id="menu-list" class="flex flex-col gap-1.5"></div>
+
+        <div id="cart-summary" class="rounded-lg bg-slate-950/80 border border-slate-800 px-2.5 py-2 text-[11px] flex flex-col gap-1">
+          <div class="flex items-center justify-between text-[10px] uppercase tracking-wider text-slate-400">
+            <span>Cart Summary</span>
+            <span id="cart-count-label" class="font-mono">1 item</span>
+          </div>
+          <div id="cart-items-text" class="text-slate-200 leading-snug">1x Hyderabadi Chicken Dum Biryani</div>
+          <div id="cart-warning" class="hidden text-[10px] text-amber-300 font-medium pt-0.5">Add at least 1 item to place an order.</div>
+        </div>
+      </div>
+
+      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 flex flex-col gap-3 shadow-xl">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Lifecycle Controls</h2>
+          <span id="active-order-badge" class="text-[10px] font-mono text-slate-400">No order</span>
+        </div>
+
+        <div id="active-order-summary" class="hidden rounded-lg bg-slate-950/80 border border-emerald-500/30 px-2.5 py-2 text-[11px] flex flex-col gap-1">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] uppercase tracking-wider text-emerald-300 font-semibold">Active Order</span>
+            <span id="active-order-total" class="font-mono font-bold text-emerald-300">₹0</span>
+          </div>
+          <div id="active-order-items" class="text-slate-300 text-[10px] leading-snug"></div>
+        </div>
+
+        <div class="flex flex-col gap-2">
+          <button id="btn-seed" class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white shadow-md shadow-indigo-500/20 transition disabled:opacity-40 disabled:cursor-not-allowed">
+            <span>1. Seed Actors</span>
+            <span class="font-mono text-[10px] opacity-80">POST /eval</span>
+          </button>
+
+          <button id="btn-place" disabled class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 transition disabled:opacity-40 disabled:cursor-not-allowed">
+            <span>2. Place Order</span>
+            <span class="font-mono text-[10px] text-slate-400">PLACED</span>
+          </button>
+
+          <button id="btn-pay" disabled class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold bg-amber-600/90 hover:bg-amber-500 text-white transition disabled:opacity-40 disabled:cursor-not-allowed">
+            <span>3. Simulate Payment Webhook</span>
+            <span class="font-mono text-[10px] opacity-85">HMAC → PAID</span>
+          </button>
+
+          <button id="btn-ready" disabled class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold bg-orange-600/90 hover:bg-orange-500 text-white transition disabled:opacity-40 disabled:cursor-not-allowed">
+            <span>4. Mark READY</span>
+            <span class="font-mono text-[10px] opacity-85">DISPATCH</span>
+          </button>
+
+          <button id="btn-accept" disabled class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold bg-cyan-600/90 hover:bg-cyan-500 text-white transition disabled:opacity-40 disabled:cursor-not-allowed">
+            <span>5. Rider Accept Offer</span>
+            <span class="font-mono text-[10px] opacity-85">LUA LOCK</span>
+          </button>
+
+          <div class="grid grid-cols-2 gap-2">
+            <button id="btn-pickup" disabled class="px-3 py-2 rounded-lg text-xs font-semibold bg-blue-600/90 hover:bg-blue-500 text-white transition disabled:opacity-40 disabled:cursor-not-allowed">
+              6. Pick Up
+            </button>
+            <button id="btn-deliver" disabled class="px-3 py-2 rounded-lg text-xs font-semibold bg-emerald-600/90 hover:bg-emerald-500 text-white transition disabled:opacity-40 disabled:cursor-not-allowed">
+              7. Deliver
+            </button>
+          </div>
+
+          <div class="border-t border-slate-800 pt-2 mt-0.5 flex flex-col gap-1.5">
+            <button id="btn-swarm" class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-cyan-600 to-teal-600 hover:from-cyan-500 hover:to-teal-500 text-white shadow-md shadow-cyan-500/20 transition disabled:opacity-40 disabled:cursor-not-allowed">
+              <span id="btn-swarm-label">Simulate 100 Riders Swarm</span>
+              <span id="btn-swarm-badge" class="font-mono text-[10px] opacity-85">START</span>
+            </button>
+            <div id="swarm-status-box" class="hidden rounded-lg bg-slate-950/80 border border-cyan-500/30 px-2.5 py-1.5 text-[10px] font-mono text-cyan-200 flex items-center justify-between">
+              <span class="flex items-center gap-1.5"><span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping"></span><span id="swarm-status-text">100 riders active</span></span>
+              <span id="swarm-ping-count" class="text-slate-400">0 pings</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Offer Polling Status -->
+        <div id="offer-status-box" class="hidden rounded-lg bg-slate-950/80 border border-cyan-500/30 px-3 py-2 text-[11px] font-mono text-cyan-200">
+          <div class="flex items-center justify-between">
+            <span id="offer-status-label">Polling rider offers...</span>
+            <span id="offer-spinner" class="w-2 h-2 rounded-full bg-cyan-400 animate-ping"></span>
+          </div>
+          <div id="offer-status-detail" class="text-[10px] text-slate-400 mt-1 truncate"></div>
+        </div>
+      </div>
+
+      <!-- Active Actor Badges -->
+      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 flex flex-col gap-2.5 shadow-xl flex-1">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Active Actors</h2>
+          <span class="text-[10px] text-slate-500 font-mono">JWT Loaded</span>
+        </div>
+        <div id="actors-list" class="flex flex-col gap-2 text-[11px]">
+          <div class="text-slate-500 italic py-4 text-center">Click &ldquo;1. Seed Actors&rdquo; to provision riders, restaurant &amp; customer.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PANEL 2: Live Hyderabad Tracking Map (Center) -->
+    <section class="xl:col-span-5 flex flex-col gap-3">
+      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3 flex flex-col gap-3 shadow-xl h-full min-h-[520px]">
+        <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div>
+            <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Live Hyderabad Tracking Map</h2>
+            <p class="text-[11px] text-slate-400 font-mono">17.3850° N, 78.4867° E · OpenStreetMap</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <label class="flex items-center gap-1.5 text-[11px] text-slate-300 bg-slate-950/70 border border-slate-700/80 rounded-lg px-2.5 py-1.5 cursor-pointer select-none">
+              <input id="toggle-autoping" type="checkbox" class="accent-red-500 w-3.5 h-3.5" disabled />
+              <span>Auto-Ping (5s)</span>
+            </label>
+            <button id="btn-move-rider" disabled class="text-xs font-semibold px-3 py-1.5 rounded-lg bg-red-600/90 hover:bg-red-500 text-white transition disabled:opacity-40 disabled:cursor-not-allowed">
+              Move Rider Toward Target
+            </button>
+          </div>
+        </div>
+
+        <div id="map" class="flex-1 w-full rounded-lg border border-slate-800 min-h-[410px] overflow-hidden z-0"></div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-400">
+          <div class="flex items-center gap-3">
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>Restaurant</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>Delivery</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-cyan-400"></span>Rider</span>
+            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-red-500"></span>Assigned</span>
+          </div>
+          <span id="rider-coords-readout" class="font-mono text-[10px] text-slate-400">Rider pos: —</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT COLUMN: SSE Card (Top) + Grounded AI Support (Bottom) -->
+    <section class="xl:col-span-4 flex flex-col gap-3">
+
+      <!-- PANEL 3: Real-Time SSE Stream & Dynamic ETA Card -->
+      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 flex flex-col gap-3 shadow-xl">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Real-Time SSE &amp; ETA</h2>
+            <p class="text-[11px] text-slate-400 font-mono truncate max-w-[220px]" id="sse-order-label">GET /api/orders/:id/track</p>
+          </div>
+          <div class="text-right">
+            <div class="text-[10px] uppercase tracking-wider text-slate-400">Dynamic ETA</div>
+            <div class="flex items-baseline justify-end gap-1.5">
+              <span id="eta-value" class="text-xl font-bold font-mono text-emerald-400">—</span>
+              <span id="eta-unit" class="text-[11px] text-slate-400"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Status Stepper -->
+        <div id="status-stepper" class="grid grid-cols-5 gap-1 pt-1"></div>
+
+        <!-- Scrolling SSE Event Log -->
+        <div class="flex items-center justify-between text-[10px] text-slate-400 uppercase tracking-wider pt-1">
+          <span>Live Event Stream</span>
+          <span id="sse-event-count" class="font-mono">0 events</span>
+        </div>
+        <div id="sse-log" class="h-44 overflow-y-auto custom-scroll rounded-lg bg-slate-950/90 border border-slate-800 p-2 flex flex-col gap-1.5 font-mono text-[10px]">
+          <div class="text-slate-500 italic text-center py-10">Stream connects automatically when an order is placed.</div>
+        </div>
+      </div>
+
+      <!-- PANEL 4: Grounded AI Support Chat -->
+      <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 flex flex-col gap-2.5 shadow-xl flex-1 min-h-[280px]">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-300">Grounded AI Support</h2>
+          <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">POST /api/support/ask</span>
+        </div>
+
+        <div class="flex flex-wrap gap-1.5">
+          <button data-chip="Where is my order?" class="support-chip text-[11px] px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">
+            Where is my order?
+          </button>
+          <button data-chip="Why is it late?" class="support-chip text-[11px] px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition">
+            Why is it late?
+          </button>
+        </div>
+
+        <div id="chat-messages" class="flex-1 min-h-[140px] max-h-[220px] overflow-y-auto custom-scroll rounded-lg bg-slate-950/90 border border-slate-800 p-2.5 flex flex-col gap-2 text-xs">
+          <div class="text-slate-500 italic text-center py-6">Ask about your order to inspect real Postgres + Redis state.</div>
+        </div>
+
+        <form id="chat-form" class="flex gap-2">
+          <input
+            id="chat-input"
+            type="text"
+            placeholder="Ask support about the active order..."
+            class="flex-1 rounded-lg bg-slate-950 border border-slate-700 focus:border-red-500 focus:outline-none px-3 py-2 text-xs text-slate-100 placeholder-slate-500"
+          />
+          <button id="btn-chat-send" type="submit" disabled class="px-3.5 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed">
+            Ask
+          </button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const HYDERABAD_CENTER = { lat: 17.385, lng: 78.4867 };
+    const DEFAULT_DELIVERY = { lat: 17.4045, lng: 78.5035 };
+    const WEBHOOK_SECRET = "whsec_aiopen_r2_test";
+    const STATUS_STEPS = ["PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED"];
+    const MENU_ITEMS = [
+      { id: "biryani_chicken", name: "Hyderabadi Chicken Dum Biryani", price: 280 },
+      { id: "biryani_paneer", name: "Paneer Tikka Biryani", price: 240 },
+      { id: "masala_dosa", name: "Masala Dosa", price: 90 },
+      { id: "double_ka_meetha", name: "Double Ka Meetha", price: 110 },
+      { id: "irani_chai", name: "Irani Chai & Osmania Biscuits", price: 60 },
+    ];
+
+    function defaultCart() {
+      return { biryani_chicken: 1 };
+    }
+
+    const state = {
+      riders: [],
+      restaurant: null,
+      customer: null,
+      order: null,
+      cart: defaultCart(),
+      deliveryCoords: { ...DEFAULT_DELIVERY },
+      restaurantCoords: { ...HYDERABAD_CENTER },
+      riderCoords: {},
+      pendingOffer: null, // { riderId, riderToken, offerId, orderId }
+      assignedRiderId: null,
+      sseAbort: null,
+      sseCount: 0,
+      offerPollTimer: null,
+      autoPingTimer: null,
+      etaSeconds: null,
+      swarm: {
+        running: false,
+        riders: [],
+        positions: {},
+        targets: {},
+        markers: {},
+        timer: null,
+        totalPings: 0,
+      },
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function shortId(id) {
+      return id ? `${id.slice(0, 8)}…` : "—";
+    }
+
+    function showToast(message, variant = "info") {
+      const container = $("toast-container");
+      const palette = {
+        info: "bg-slate-900/95 border-slate-700 text-slate-100",
+        success: "bg-emerald-950/95 border-emerald-500/50 text-emerald-200",
+        error: "bg-red-950/95 border-red-500/60 text-red-200",
+        warn: "bg-amber-950/95 border-amber-500/50 text-amber-200",
+      };
+      const el = document.createElement("div");
+      el.className = `pointer-events-auto px-3.5 py-2 rounded-lg border shadow-xl text-xs font-medium backdrop-blur-md transition-opacity ${palette[variant] || palette.info}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = "0";
+        setTimeout(() => el.remove(), 250);
+      }, 3600);
+    }
+
+    async function apiFetch(url, options = {}) {
+      const resp = await fetch(url, options);
+      let body = null;
+      const text = await resp.text();
+      if (text) {
+        try {
+          body = JSON.parse(text);
+        } catch {
+          body = text;
+        }
+      }
+      if (!resp.ok) {
+        const err = body?.error;
+        const msg = err ? `${err.code}: ${err.message}` : `HTTP ${resp.status}`;
+        showToast(msg, "error");
+        throw new Error(msg);
+      }
+      return body;
+    }
+
+    // --- Leaflet Map Setup ---
+    const map = L.map("map", { zoomControl: true }).setView(
+      [HYDERABAD_CENTER.lat, HYDERABAD_CENTER.lng],
+      13
+    );
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap contributors",
+    }).addTo(map);
+
+    let restaurantMarker = null;
+    let deliveryMarker = null;
+    let routeLine = null;
+    const riderMarkers = {};
+
+    function makeDivIcon(label, bgClass, pulseClass = "") {
+      return L.divIcon({
+        className: "",
+        html: `<div class="w-8 h-8 -ml-4 -mt-4 rounded-full ${bgClass} ${pulseClass} border-2 border-white shadow-lg flex items-center justify-center text-xs font-bold text-white">${label}</div>`,
+        iconSize: [0, 0],
+      });
+    }
+
+    function updateMapMarkers() {
+      if (state.restaurant) {
+        const pos = [state.restaurantCoords.lat, state.restaurantCoords.lng];
+        if (!restaurantMarker) {
+          restaurantMarker = L.marker(pos, { icon: makeDivIcon("R", "bg-amber-500") })
+            .addTo(map)
+            .bindPopup(`<b>Restaurant</b><br/><code>${escapeHtml(shortId(state.restaurant.id))}</code>`);
+        } else {
+          restaurantMarker.setLatLng(pos);
+        }
+      }
+
+      if (state.customer) {
+        const pos = [state.deliveryCoords.lat, state.deliveryCoords.lng];
+        if (!deliveryMarker) {
+          deliveryMarker = L.marker(pos, { icon: makeDivIcon("C", "bg-emerald-500") })
+            .addTo(map)
+            .bindPopup(`<b>Customer Dropoff</b><br/><code>${escapeHtml(shortId(state.customer.id))}</code>`);
+        } else {
+          deliveryMarker.setLatLng(pos);
+        }
+      }
+
+      state.riders.forEach((rider, idx) => {
+        const c = state.riderCoords[rider.id];
+        if (!c) return;
+        const isAssigned = state.assignedRiderId === rider.id;
+        const icon = makeDivIcon(
+          `R${idx + 1}`,
+          isAssigned ? "bg-red-500" : "bg-cyan-500",
+          isAssigned ? "marker-pulse-active" : "marker-pulse"
+        );
+        if (!riderMarkers[rider.id]) {
+          riderMarkers[rider.id] = L.marker([c.lat, c.lng], { icon })
+            .addTo(map)
+            .bindPopup(`<b>Rider #${idx + 1}</b><br/><code>${escapeHtml(shortId(rider.id))}</code>`);
+        } else {
+          riderMarkers[rider.id].setLatLng([c.lat, c.lng]);
+          riderMarkers[rider.id].setIcon(icon);
+        }
+      });
+
+      const activeId = getActiveRider()?.id;
+      if (activeId && state.riderCoords[activeId]) {
+        const from = state.riderCoords[activeId];
+        const target = getMoveTarget();
+        const coords = [[from.lat, from.lng], [target.lat, target.lng]];
+        if (!routeLine) {
+          routeLine = L.polyline(coords, {
+            color: state.order?.status === "PICKED_UP" ? "#10b981" : "#38bdf8",
+            weight: 3,
+            dashArray: "6, 8",
+            opacity: 0.85,
+          }).addTo(map);
+        } else {
+          routeLine.setLatLngs(coords);
+          routeLine.setStyle({
+            color: state.order?.status === "PICKED_UP" ? "#10b981" : "#38bdf8",
+          });
+        }
+        $("rider-coords-readout").textContent = `Rider pos: ${from.lat.toFixed(5)}, ${from.lng.toFixed(5)}`;
+      }
+    }
+
+    function clearMapMarkers() {
+      if (restaurantMarker) { map.removeLayer(restaurantMarker); restaurantMarker = null; }
+      if (deliveryMarker) { map.removeLayer(deliveryMarker); deliveryMarker = null; }
+      if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+      Object.values(riderMarkers).forEach((m) => map.removeLayer(m));
+      for (const k of Object.keys(riderMarkers)) delete riderMarkers[k];
+      $("rider-coords-readout").textContent = "Rider pos: —";
+    }
+
+    function getActiveRider() {
+      if (state.assignedRiderId) {
+        return state.riders.find((r) => r.id === state.assignedRiderId) || null;
+      }
+      if (state.pendingOffer) {
+        return state.riders.find((r) => r.id === state.pendingOffer.riderId) || null;
+      }
+      return state.riders[0] || null;
+    }
+
+    function getMoveTarget() {
+      if (state.order && state.order.status === "PICKED_UP") {
+        return state.deliveryCoords;
+      }
+      return state.restaurantCoords;
+    }
+
+    // --- UI Rendering ---
+    function renderActors() {
+      const container = $("actors-list");
+      if (!state.customer && !state.restaurant && state.riders.length === 0) {
+        container.innerHTML = `<div class="text-slate-500 italic py-4 text-center">Click &ldquo;1. Seed Actors&rdquo; to provision riders, restaurant &amp; customer.</div>`;
+        return;
+      }
+      const rows = [];
+      if (state.customer) {
+        rows.push(`
+          <div class="flex items-center justify-between rounded-lg bg-slate-950/70 border border-emerald-500/30 px-2.5 py-2">
+            <span class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-emerald-400"></span><span class="font-semibold text-emerald-300">Customer</span></span>
+            <span class="font-mono text-[10px] text-slate-400">${escapeHtml(shortId(state.customer.id))}</span>
+          </div>`);
+      }
+      if (state.restaurant) {
+        rows.push(`
+          <div class="flex items-center justify-between rounded-lg bg-slate-950/70 border border-amber-500/30 px-2.5 py-2">
+            <span class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-amber-400"></span><span class="font-semibold text-amber-300">Restaurant</span></span>
+            <span class="font-mono text-[10px] text-slate-400">${escapeHtml(shortId(state.restaurant.id))}</span>
+          </div>`);
+      }
+      state.riders.forEach((rider, idx) => {
+        const isAssigned = state.assignedRiderId === rider.id;
+        const isOffered = state.pendingOffer?.riderId === rider.id;
+        const badge = isAssigned
+          ? `<span class="text-[9px] px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 border border-red-500/40">ASSIGNED</span>`
+          : isOffered
+            ? `<span class="text-[9px] px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">OFFERED</span>`
+            : `<span class="text-[9px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">cap ${escapeHtml(rider.capacity)}</span>`;
+        rows.push(`
+          <div class="flex items-center justify-between rounded-lg bg-slate-950/70 border ${isAssigned ? "border-red-500/50" : "border-cyan-500/25"} px-2.5 py-2">
+            <span class="flex items-center gap-2"><span class="w-2 h-2 rounded-full ${isAssigned ? "bg-red-400" : "bg-cyan-400"}"></span><span class="font-semibold ${isAssigned ? "text-red-300" : "text-cyan-300"}">Rider #${idx + 1}</span>${badge}</span>
+            <span class="font-mono text-[10px] text-slate-400">${escapeHtml(shortId(rider.id))}</span>
+          </div>`);
+      });
+      container.innerHTML = rows.join("");
+    }
+
+    function renderStepper() {
+      const currentStatus = state.order?.status || null;
+      const currentIdx = currentStatus ? STATUS_STEPS.indexOf(currentStatus) : -1;
+      $("status-stepper").innerHTML = STATUS_STEPS.map((step, idx) => {
+        let cls = "bg-slate-950 border-slate-800 text-slate-500";
+        if (currentStatus === "CANCELLED") {
+          cls = "bg-red-950/60 border-red-500/40 text-red-300";
+        } else if (idx < currentIdx) {
+          cls = "bg-emerald-950/70 border-emerald-500/50 text-emerald-300";
+        } else if (idx === currentIdx) {
+          cls = "bg-red-500/20 border-red-400 text-red-200 ring-1 ring-red-500/40";
+        }
+        return `<div class="rounded-md border px-1 py-1.5 text-center text-[9px] font-bold tracking-wide truncate ${cls}">${step.replace("_", " ")}</div>`;
+      }).join("");
+    }
+
+    function renderEta(etaSeconds) {
+      state.etaSeconds = etaSeconds;
+      const valEl = $("eta-value");
+      const unitEl = $("eta-unit");
+      if (etaSeconds === null || etaSeconds === undefined) {
+        valEl.textContent = "—";
+        unitEl.textContent = "";
+        return;
+      }
+      valEl.textContent = `${etaSeconds}s`;
+      unitEl.textContent = etaSeconds === 0 ? "arrived" : `~${Math.max(1, Math.round(etaSeconds / 60))}m`;
+      valEl.className = etaSeconds === 0
+        ? "text-xl font-bold font-mono text-emerald-400"
+        : etaSeconds < 180
+          ? "text-xl font-bold font-mono text-amber-300"
+          : "text-xl font-bold font-mono text-cyan-300";
+    }
+
+    function getCartItems() {
+      return MENU_ITEMS
+        .filter((item) => (state.cart[item.id] || 0) > 0)
+        .map((item) => ({
+          id: item.id,
+          name: item.name,
+          price: item.price,
+          qty: state.cart[item.id],
+        }));
+    }
+
+    function getCartTotal() {
+      return getCartItems().reduce((sum, item) => sum + item.price * item.qty, 0);
+    }
+
+    function renderMenu() {
+      const list = $("menu-list");
+      list.innerHTML = MENU_ITEMS.map((item) => {
+        const qty = state.cart[item.id] || 0;
+        return `
+          <div class="flex items-center justify-between gap-2 rounded-lg bg-slate-950/70 border ${qty > 0 ? "border-amber-500/40" : "border-slate-800"} px-2.5 py-1.5">
+            <div class="min-w-0 flex-1">
+              <div class="text-[11px] font-medium text-slate-100 truncate">${escapeHtml(item.name)}</div>
+              <div class="text-[10px] font-mono text-amber-300">₹${item.price}</div>
+            </div>
+            <div class="flex items-center gap-1 shrink-0">
+              <button type="button" data-cart-dec="${item.id}" class="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 flex items-center justify-center transition disabled:opacity-35" ${qty === 0 ? "disabled" : ""}>-</button>
+              <span class="w-5 text-center font-mono text-[11px] font-semibold ${qty > 0 ? "text-white" : "text-slate-500"}">${qty}</span>
+              <button type="button" data-cart-inc="${item.id}" class="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 flex items-center justify-center transition">+</button>
+            </div>
+          </div>`;
+      }).join("");
+
+      list.querySelectorAll("[data-cart-inc]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.cartInc;
+          state.cart[id] = (state.cart[id] || 0) + 1;
+          $("cart-warning").classList.add("hidden");
+          renderMenu();
+        });
+      });
+
+      list.querySelectorAll("[data-cart-dec]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.dataset.cartDec;
+          if ((state.cart[id] || 0) > 0) {
+            state.cart[id] -= 1;
+            if (state.cart[id] === 0) delete state.cart[id];
+            renderMenu();
+          }
+        });
+      });
+
+      const items = getCartItems();
+      const total = getCartTotal();
+      const totalQty = items.reduce((sum, i) => sum + i.qty, 0);
+      $("cart-total-badge").textContent = `₹${total}`;
+      $("cart-count-label").textContent = `${totalQty} item${totalQty === 1 ? "" : "s"}`;
+      if (items.length === 0) {
+        $("cart-items-text").textContent = "Cart is empty";
+        $("cart-items-text").className = "text-slate-500 italic leading-snug";
+      } else {
+        $("cart-items-text").textContent = items.map((i) => `${i.qty}x ${i.name} (₹${i.price * i.qty})`).join(", ");
+        $("cart-items-text").className = "text-slate-200 leading-snug";
+      }
+    }
+
+    function renderActiveOrderSummary() {
+      const box = $("active-order-summary");
+      if (!state.order) {
+        box.classList.add("hidden");
+        return;
+      }
+      box.classList.remove("hidden");
+      $("active-order-total").textContent = `₹${state.order.total}`;
+      const orderItems = Array.isArray(state.order.items) ? state.order.items : [];
+      $("active-order-items").textContent = orderItems.length
+        ? orderItems.map((i) => `${i.qty ?? i.quantity ?? 1}x ${i.name}`).join(" · ")
+        : "No items";
+    }
+
+    function updateButtons() {
+      const hasActors = Boolean(state.customer && state.restaurant && state.riders.length);
+      const status = state.order?.status || null;
+      const isPaid = state.order?.payment_status === "PAID";
+
+      $("btn-place").disabled = !hasActors || Boolean(state.order && !["DELIVERED", "CANCELLED"].includes(status));
+      $("btn-pay").disabled = !state.order || status !== "PLACED" || isPaid;
+      $("btn-ready").disabled = !state.order || status !== "ACCEPTED";
+      $("btn-accept").disabled = !state.pendingOffer || Boolean(state.assignedRiderId);
+      $("btn-pickup").disabled = !state.order || status !== "READY" || !state.assignedRiderId;
+      $("btn-deliver").disabled = !state.order || status !== "PICKED_UP" || !state.assignedRiderId;
+      $("btn-move-rider").disabled = !hasActors;
+      $("toggle-autoping").disabled = !hasActors;
+      $("btn-chat-send").disabled = !state.order;
+      $("active-order-badge").textContent = state.order ? `#${shortId(state.order.id)} · ${status} · ₹${state.order.total}` : "No order";
+      $("sse-order-label").textContent = state.order
+        ? `GET /api/orders/${shortId(state.order.id)}/track`
+        : "GET /api/orders/:id/track";
+      renderActiveOrderSummary();
+    }
+
+    function setSseBadge(mode) {
+      const dot = $("sse-status-dot");
+      const text = $("sse-status-text");
+      if (mode === "live") {
+        dot.className = "w-2 h-2 rounded-full bg-emerald-400 animate-pulse";
+        text.textContent = "SSE LIVE";
+        text.className = "text-emerald-300";
+      } else if (mode === "closed") {
+        dot.className = "w-2 h-2 rounded-full bg-amber-400";
+        text.textContent = "SSE CLOSED";
+        text.className = "text-amber-300";
+      } else {
+        dot.className = "w-2 h-2 rounded-full bg-slate-500";
+        text.textContent = "SSE IDLE";
+        text.className = "text-slate-400";
+      }
+    }
+
+    function appendSseLog(eventType, payload) {
+      const log = $("sse-log");
+      if (state.sseCount === 0) {
+        log.innerHTML = "";
+      }
+      state.sseCount += 1;
+      $("sse-event-count").textContent = `${state.sseCount} event${state.sseCount === 1 ? "" : "s"}`;
+      const badgeColors = {
+        snapshot: "bg-indigo-500/20 text-indigo-300 border-indigo-500/30",
+        location_update: "bg-cyan-500/20 text-cyan-300 border-cyan-500/30",
+        status_update: "bg-amber-500/20 text-amber-300 border-amber-500/30",
+        rider_assigned: "bg-red-500/20 text-red-300 border-red-500/30",
+      };
+      const cls = badgeColors[eventType] || "bg-slate-800 text-slate-300 border-slate-700";
+      const timeStr = new Date().toLocaleTimeString([], { hour12: false });
+      const row = document.createElement("div");
+      row.className = "rounded border border-slate-800/90 bg-slate-900/70 px-2 py-1.5 flex flex-col gap-0.5";
+      row.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <span class="px-1.5 py-0.5 rounded border text-[9px] font-bold ${cls}">${escapeHtml(eventType)}</span>
+          <span class="text-[9px] text-slate-500">${escapeHtml(timeStr)}</span>
+        </div>
+        <div class="text-slate-300 break-all leading-snug">${escapeHtml(JSON.stringify(payload))}</div>`;
+      log.appendChild(row);
+      log.scrollTop = log.scrollHeight;
+    }
+
+    // --- HMAC-SHA256 Signing via Web Crypto API ---
+    async function signWebhook(rawBody, secret) {
+      const ts = Math.floor(Date.now() / 1000);
+      const enc = new TextEncoder();
+      const key = await crypto.subtle.importKey(
+        "raw",
+        enc.encode(secret),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"]
+      );
+      const signatureBuf = await crypto.subtle.sign(
+        "HMAC",
+        key,
+        enc.encode(`${ts}.${rawBody}`)
+      );
+      const hex = Array.from(new Uint8Array(signatureBuf))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+      return `t=${ts},v1=${hex}`;
+    }
+
+    // --- SSE Stream Reader (fetch + Bearer header) ---
+    function stopSse() {
+      if (state.sseAbort) {
+        state.sseAbort.abort();
+        state.sseAbort = null;
+      }
+      setSseBadge("idle");
+    }
+
+    async function startSse(orderId) {
+      stopSse();
+      const controller = new AbortController();
+      state.sseAbort = controller;
+      setSseBadge("live");
+
+      try {
+        const resp = await fetch(`/api/orders/${orderId}/track`, {
+          headers: { Authorization: `Bearer ${state.customer.token}` },
+          signal: controller.signal,
+        });
+        if (!resp.ok || !resp.body) {
+          setSseBadge("closed");
+          return;
+        }
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() || "";
+
+          for (const frame of frames) {
+            if (!frame.trim()) continue;
+            let eventName = "message";
+            const dataLines = [];
+            for (const line of frame.split("\n")) {
+              if (line.startsWith(":")) continue;
+              if (line.startsWith("event:")) eventName = line.slice(6).trim();
+              else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+            }
+            if (!dataLines.length) continue;
+            let payload;
+            try {
+              payload = JSON.parse(dataLines.join("\n"));
+            } catch {
+              continue;
+            }
+            handleSseEvent(eventName, payload);
+          }
+        }
+        setSseBadge("closed");
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          setSseBadge("closed");
+        }
+      }
+    }
+
+    function handleSseEvent(eventType, payload) {
+      appendSseLog(eventType, payload);
+      if (payload.eta_seconds !== undefined) {
+        renderEta(payload.eta_seconds);
+      }
+      if (eventType === "snapshot") {
+        if (state.order) {
+          state.order.status = payload.status;
+          state.order.rider_id = payload.rider_id;
+        }
+        if (payload.rider_id) state.assignedRiderId = payload.rider_id;
+        if (payload.rider_location && payload.rider_id) {
+          state.riderCoords[payload.rider_id] = payload.rider_location;
+        }
+      } else if (eventType === "status_update") {
+        if (state.order) {
+          state.order.status = payload.status;
+          if (payload.rider_id) state.order.rider_id = payload.rider_id;
+        }
+        if (payload.rider_id) state.assignedRiderId = payload.rider_id;
+      } else if (eventType === "rider_assigned") {
+        state.assignedRiderId = payload.rider_id;
+        if (state.order) state.order.rider_id = payload.rider_id;
+      } else if (eventType === "location_update") {
+        state.riderCoords[payload.rider_id] = { lat: payload.lat, lng: payload.lng };
+      }
+      renderStepper();
+      renderActors();
+      updateMapMarkers();
+      updateButtons();
+    }
+
+    // --- Offer Polling ---
+    function stopOfferPolling() {
+      if (state.offerPollTimer) {
+        clearInterval(state.offerPollTimer);
+        state.offerPollTimer = null;
+      }
+    }
+
+    function startOfferPolling() {
+      stopOfferPolling();
+      $("offer-status-box").classList.remove("hidden");
+      $("offer-status-label").textContent = "Polling rider offers...";
+      $("offer-status-detail").textContent = "Waiting for dispatch worker";
+      $("offer-spinner").classList.remove("hidden");
+
+      const pollOnce = async () => {
+        if (!state.order || state.assignedRiderId || state.pendingOffer) {
+          return;
+        }
+        for (const rider of state.riders) {
+          try {
+            const data = await apiFetch(`/api/riders/${rider.id}/offers`, {
+              headers: { Authorization: `Bearer ${rider.token}` },
+            });
+            const match = (data.offers || []).find((o) => o.order_id === state.order.id);
+            if (match) {
+              state.pendingOffer = {
+                riderId: rider.id,
+                riderToken: rider.token,
+                offerId: match.offer_id,
+                orderId: match.order_id,
+              };
+              stopOfferPolling();
+              const rIdx = state.riders.findIndex((r) => r.id === rider.id) + 1;
+              $("offer-status-label").textContent = `Offer ready for Rider #${rIdx}!`;
+              $("offer-status-detail").textContent = `offer_id: ${match.offer_id}`;
+              $("offer-spinner").classList.add("hidden");
+              renderActors();
+              updateMapMarkers();
+              updateButtons();
+              showToast(`Dispatch offered order to Rider #${rIdx}`, "info");
+              return;
+            }
+          } catch {
+            // Keep polling on transient error.
+          }
+        }
+      };
+
+      pollOnce();
+      state.offerPollTimer = setInterval(pollOnce, 600);
+    }
+
+    // --- Rider Movement ---
+    async function moveRiderTowardTarget() {
+      const rider = getActiveRider();
+      if (!rider) return;
+      const cur = state.riderCoords[rider.id] || { lat: HYDERABAD_CENTER.lat - 0.012, lng: HYDERABAD_CENTER.lng - 0.014 };
+      const target = getMoveTarget();
+      const step = 0.28;
+      let nextLat = cur.lat + (target.lat - cur.lat) * step;
+      let nextLng = cur.lng + (target.lng - cur.lng) * step;
+      if (Math.abs(target.lat - nextLat) < 0.0004 && Math.abs(target.lng - nextLng) < 0.0004) {
+        nextLat = target.lat;
+        nextLng = target.lng;
+      }
+      nextLat = Number(nextLat.toFixed(6));
+      nextLng = Number(nextLng.toFixed(6));
+
+      await apiFetch(`/api/riders/${rider.id}/location`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${rider.token}`,
+        },
+        body: JSON.stringify({ lat: nextLat, lng: nextLng }),
+      });
+      state.riderCoords[rider.id] = { lat: nextLat, lng: nextLng };
+      updateMapMarkers();
+    }
+
+    // --- Action Button Handlers ---
+    $("btn-seed").addEventListener("click", async () => {
+      try {
+        resetState(false);
+        const data = await apiFetch("/api/eval/actors", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            riders: 2,
+            restaurants: 1,
+            customers: 1,
+            near: { lat: HYDERABAD_CENTER.lat, lng: HYDERABAD_CENTER.lng },
+            rider_capacity: 2,
+          }),
+        });
+        state.riders = data.riders;
+        state.restaurant = data.restaurants[0];
+        state.customer = data.customers[0];
+        state.restaurantCoords = { ...HYDERABAD_CENTER };
+        state.deliveryCoords = { ...DEFAULT_DELIVERY };
+
+        // Position riders cleanly around Hyderabad and ping online so dispatch works immediately.
+        const offsets = [
+          { lat: HYDERABAD_CENTER.lat - 0.008, lng: HYDERABAD_CENTER.lng - 0.009 },
+          { lat: HYDERABAD_CENTER.lat + 0.015, lng: HYDERABAD_CENTER.lng - 0.018 },
+        ];
+        for (let i = 0; i < state.riders.length; i++) {
+          const r = state.riders[i];
+          const pos = offsets[i] || { lat: HYDERABAD_CENTER.lat + 0.01, lng: HYDERABAD_CENTER.lng + 0.01 };
+          state.riderCoords[r.id] = pos;
+          await apiFetch(`/api/riders/${r.id}/location`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${r.token}`,
+            },
+            body: JSON.stringify(pos),
+          });
+        }
+
+        renderActors();
+        updateMapMarkers();
+        updateButtons();
+        const groupBounds = L.latLngBounds([
+          [state.restaurantCoords.lat, state.restaurantCoords.lng],
+          [state.deliveryCoords.lat, state.deliveryCoords.lng],
+          ...Object.values(state.riderCoords).map((c) => [c.lat, c.lng]),
+        ]);
+        map.fitBounds(groupBounds.pad(0.28));
+        showToast("Seeded 2 online riders, 1 restaurant & 1 customer in Hyderabad", "success");
+      } catch {}
+    });
+
+    $("btn-place").addEventListener("click", async () => {
+      if (!state.customer || !state.restaurant) return;
+      const cartItems = getCartItems();
+      if (cartItems.length === 0) {
+        $("cart-warning").classList.remove("hidden");
+        showToast("Please add at least 1 menu item to your cart", "warn");
+        return;
+      }
+      $("cart-warning").classList.add("hidden");
+      const itemsPayload = cartItems.map(({ name, price, qty }) => ({ name, price, qty }));
+      const totalAmount = getCartTotal();
+      try {
+        const order = await apiFetch("/api/orders", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${state.customer.token}`,
+            "Idempotency-Key": crypto.randomUUID(),
+          },
+          body: JSON.stringify({
+            restaurant_id: state.restaurant.id,
+            items: itemsPayload,
+            total: totalAmount,
+            delivery_location: state.deliveryCoords,
+          }),
+        });
+        state.order = order;
+        state.assignedRiderId = null;
+        state.pendingOffer = null;
+        state.sseCount = 0;
+        $("sse-log").innerHTML = "";
+        $("offer-status-box").classList.add("hidden");
+        renderStepper();
+        renderActors();
+        updateButtons();
+        showToast(`Order ${shortId(order.id)} (₹${order.total}) placed! Connecting SSE...`, "success");
+        startSse(order.id);
+      } catch {}
+    });
+
+    $("btn-pay").addEventListener("click", async () => {
+      if (!state.order) return;
+      try {
+        const payloadObj = {
+          id: `evt_ui_${crypto.randomUUID().replace(/-/g, "")}`,
+          type: "payment.succeeded",
+          data: { order_id: state.order.id, amount: state.order.total },
+        };
+        const rawBody = JSON.stringify(payloadObj);
+        const signature = await signWebhook(rawBody, WEBHOOK_SECRET);
+        await apiFetch("/api/payments/webhook", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Signature": signature,
+          },
+          body: rawBody,
+        });
+        state.order.payment_status = "PAID";
+        state.order.status = "ACCEPTED";
+        renderStepper();
+        updateButtons();
+        showToast("Signed HMAC webhook verified → Order ACCEPTED", "success");
+      } catch {}
+    });
+
+    $("btn-ready").addEventListener("click", async () => {
+      if (!state.order || !state.restaurant) return;
+      try {
+        const updated = await apiFetch(`/api/orders/${state.order.id}/status`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${state.restaurant.token}`,
+          },
+          body: JSON.stringify({ status: "READY", reason: "Kitchen packed order" }),
+        });
+        state.order = updated;
+        renderStepper();
+        updateButtons();
+        showToast("Order marked READY → Dispatch worker notified", "success");
+        startOfferPolling();
+      } catch {}
+    });
+
+    $("btn-accept").addEventListener("click", async () => {
+      if (!state.pendingOffer) return;
+      try {
+        const { riderId, riderToken, offerId } = state.pendingOffer;
+        const res = await apiFetch(`/api/riders/${riderId}/offers/${offerId}/accept`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${riderToken}` },
+        });
+        state.assignedRiderId = res.rider_id;
+        state.order.rider_id = res.rider_id;
+        state.pendingOffer = null;
+        const rIdx = state.riders.findIndex((r) => r.id === res.rider_id) + 1;
+        $("offer-status-label").textContent = `Assigned to Rider #${rIdx}`;
+        $("offer-status-detail").textContent = `status: ASSIGNED`;
+        renderActors();
+        updateMapMarkers();
+        updateButtons();
+        showToast(`Rider #${rIdx} accepted offer atomically`, "success");
+      } catch {}
+    });
+
+    $("btn-pickup").addEventListener("click", async () => {
+      const rider = state.riders.find((r) => r.id === state.assignedRiderId);
+      if (!state.order || !rider) return;
+      try {
+        const updated = await apiFetch(`/api/orders/${state.order.id}/status`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${rider.token}`,
+          },
+          body: JSON.stringify({ status: "PICKED_UP", reason: "Rider picked up order" }),
+        });
+        state.order = updated;
+        renderStepper();
+        updateMapMarkers();
+        updateButtons();
+        showToast("Order PICKED_UP — heading to customer!", "success");
+      } catch {}
+    });
+
+    $("btn-deliver").addEventListener("click", async () => {
+      const rider = state.riders.find((r) => r.id === state.assignedRiderId);
+      if (!state.order || !rider) return;
+      try {
+        const updated = await apiFetch(`/api/orders/${state.order.id}/status`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${rider.token}`,
+          },
+          body: JSON.stringify({ status: "DELIVERED", reason: "Delivered to customer" }),
+        });
+        state.order = updated;
+        if (state.autoPingTimer) {
+          clearInterval(state.autoPingTimer);
+          state.autoPingTimer = null;
+          $("toggle-autoping").checked = false;
+        }
+        renderStepper();
+        renderEta(0);
+        updateButtons();
+        showToast("Order DELIVERED! Rider capacity released.", "success");
+      } catch {}
+    });
+
+    $("btn-move-rider").addEventListener("click", async () => {
+      try {
+        await moveRiderTowardTarget();
+      } catch {}
+    });
+
+    $("toggle-autoping").addEventListener("change", (e) => {
+      if (e.target.checked) {
+        moveRiderTowardTarget().catch(() => {});
+        state.autoPingTimer = setInterval(() => {
+          moveRiderTowardTarget().catch(() => {});
+        }, 5000);
+        showToast("Auto-ping enabled (every 5s)", "info");
+      } else if (state.autoPingTimer) {
+        clearInterval(state.autoPingTimer);
+        state.autoPingTimer = null;
+        showToast("Auto-ping stopped", "info");
+      }
+    });
+
+    // --- 100-Rider Live Swarm Simulation ---
+    const SWARM_SPREAD = 0.035;
+
+    function randomHyderabadPoint() {
+      return {
+        lat: Number((HYDERABAD_CENTER.lat + (Math.random() - 0.5) * 2 * SWARM_SPREAD).toFixed(6)),
+        lng: Number((HYDERABAD_CENTER.lng + (Math.random() - 0.5) * 2 * SWARM_SPREAD).toFixed(6)),
+      };
+    }
+
+    function updateSwarmButtonUI() {
+      const btn = $("btn-swarm");
+      const label = $("btn-swarm-label");
+      const badge = $("btn-swarm-badge");
+      const box = $("swarm-status-box");
+      if (state.swarm.running) {
+        btn.className = "w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white shadow-md shadow-red-500/20 transition disabled:opacity-40 disabled:cursor-not-allowed";
+        label.textContent = "Stop Swarm";
+        badge.textContent = "STOP";
+        box.classList.remove("hidden");
+        $("swarm-status-text").textContent = `${state.swarm.riders.length} riders moving`;
+        $("swarm-ping-count").textContent = `${state.swarm.totalPings} pings`;
+      } else {
+        btn.className = "w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-semibold bg-gradient-to-r from-cyan-600 to-teal-600 hover:from-cyan-500 hover:to-teal-500 text-white shadow-md shadow-cyan-500/20 transition disabled:opacity-40 disabled:cursor-not-allowed";
+        label.textContent = "Simulate 100 Riders Swarm";
+        badge.textContent = "START";
+        if (state.swarm.riders.length === 0) {
+          box.classList.add("hidden");
+        } else {
+          $("swarm-status-text").textContent = `${state.swarm.riders.length} riders paused`;
+        }
+      }
+    }
+
+    function clearSwarmMarkers() {
+      Object.values(state.swarm.markers).forEach((m) => map.removeLayer(m));
+      state.swarm.markers = {};
+    }
+
+    function stopSwarm(removeMarkers = false) {
+      if (state.swarm.timer) {
+        clearInterval(state.swarm.timer);
+        state.swarm.timer = null;
+      }
+      state.swarm.running = false;
+      if (removeMarkers) {
+        clearSwarmMarkers();
+        state.swarm.riders = [];
+        state.swarm.positions = {};
+        state.swarm.targets = {};
+        state.swarm.totalPings = 0;
+      }
+      updateSwarmButtonUI();
+    }
+
+    function plotSwarmRiders() {
+      state.swarm.riders.forEach((rider, idx) => {
+        const pos = state.swarm.positions[rider.id];
+        if (!pos) return;
+        if (!state.swarm.markers[rider.id]) {
+          state.swarm.markers[rider.id] = L.circleMarker([pos.lat, pos.lng], {
+            radius: 5,
+            color: "#ecfeff",
+            weight: 1.5,
+            fillColor: "#06b6d4",
+            fillOpacity: 0.9,
+          })
+            .addTo(map)
+            .bindPopup(`<b>Swarm Rider #${idx + 1}</b><br/><code>${escapeHtml(shortId(rider.id))}</code>`);
+        } else {
+          state.swarm.markers[rider.id].setLatLng([pos.lat, pos.lng]);
+        }
+      });
+    }
+
+    async function swarmTick() {
+      if (!state.swarm.running || state.swarm.riders.length === 0) return;
+
+      const updates = state.swarm.riders.map((rider) => {
+        const cur = state.swarm.positions[rider.id];
+        let tgt = state.swarm.targets[rider.id];
+        if (Math.abs(tgt.lat - cur.lat) < 0.001 && Math.abs(tgt.lng - cur.lng) < 0.001) {
+          tgt = randomHyderabadPoint();
+          state.swarm.targets[rider.id] = tgt;
+        }
+        const jitterLat = (Math.random() - 0.5) * 0.0008;
+        const jitterLng = (Math.random() - 0.5) * 0.0008;
+        const nextPos = {
+          lat: Number((cur.lat + (tgt.lat - cur.lat) * 0.16 + jitterLat).toFixed(6)),
+          lng: Number((cur.lng + (tgt.lng - cur.lng) * 0.16 + jitterLng).toFixed(6)),
+        };
+        state.swarm.positions[rider.id] = nextPos;
+        return { rider, pos: nextPos };
+      });
+
+      plotSwarmRiders();
+
+      const results = await Promise.all(
+        updates.map(({ rider, pos }) =>
+          fetch(`/api/riders/${rider.id}/location`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${rider.token}`,
+            },
+            body: JSON.stringify(pos),
+          })
+            .then((r) => (r.ok ? 1 : 0))
+            .catch(() => 0)
+        )
+      );
+
+      const okCount = results.reduce((a, b) => a + b, 0);
+      state.swarm.totalPings += okCount;
+      updateSwarmButtonUI();
+    }
+
+    async function startSwarm() {
+      const btn = $("btn-swarm");
+      btn.disabled = true;
+      $("btn-swarm-label").textContent = "Spawning 100 Riders...";
+      try {
+        clearSwarmMarkers();
+        const data = await apiFetch("/api/eval/actors", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            riders: 100,
+            restaurants: 5,
+            customers: 20,
+            near: { lat: HYDERABAD_CENTER.lat, lng: HYDERABAD_CENTER.lng },
+            rider_capacity: 2,
+          }),
+        });
+        state.swarm.riders = data.riders;
+        state.swarm.positions = {};
+        state.swarm.targets = {};
+        state.swarm.totalPings = 0;
+
+        for (const r of data.riders) {
+          state.swarm.positions[r.id] = randomHyderabadPoint();
+          state.swarm.targets[r.id] = randomHyderabadPoint();
+        }
+
+        state.swarm.running = true;
+        plotSwarmRiders();
+
+        const bounds = L.latLngBounds(
+          Object.values(state.swarm.positions).map((c) => [c.lat, c.lng])
+        );
+        map.fitBounds(bounds.pad(0.12));
+
+        btn.disabled = false;
+        updateSwarmButtonUI();
+        showToast("Swarm started: 100 riders pinging Hyderabad every 5s", "success");
+
+        await swarmTick();
+        if (state.swarm.running) {
+          state.swarm.timer = setInterval(() => {
+            swarmTick().catch(() => {});
+          }, 5000);
+        }
+      } catch {
+        btn.disabled = false;
+        stopSwarm(false);
+      }
+    }
+
+    $("btn-swarm").addEventListener("click", () => {
+      if (state.swarm.running) {
+        stopSwarm(false);
+        showToast("Swarm paused", "info");
+      } else {
+        startSwarm();
+      }
+    });
+
+    // --- Grounded AI Support Chat ---
+    function delayBadgeClass(delay) {
+      if (delay === "NO_DELAY") return "bg-emerald-500/20 text-emerald-300 border-emerald-500/40";
+      if (delay === "ORDER_CANCELLED" || delay === "NO_RIDER_AVAILABLE" || delay === "TRANSIT_DELAY") {
+        return "bg-red-500/20 text-red-300 border-red-500/40";
+      }
+      return "bg-amber-500/20 text-amber-300 border-amber-500/40";
+    }
+
+    function appendChatMessage(role, content) {
+      const box = $("chat-messages");
+      if (box.querySelector(".italic")) box.innerHTML = "";
+      const el = document.createElement("div");
+      if (role === "user") {
+        el.className = "self-end max-w-[88%] rounded-xl rounded-tr-sm bg-red-600/25 border border-red-500/35 px-3 py-2 text-slate-100";
+        el.textContent = content;
+      } else {
+        el.className = "self-start max-w-[95%] rounded-xl rounded-tl-sm bg-slate-900 border border-slate-700/80 px-3 py-2 text-slate-200 flex flex-col gap-1.5";
+        const etaPart = content.eta_seconds !== null && content.eta_seconds !== undefined
+          ? `<span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-cyan-300">ETA ${escapeHtml(content.eta_seconds)}s</span>`
+          : "";
+        el.innerHTML = `
+          <div class="leading-relaxed">${escapeHtml(content.answer)}</div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-500/40 text-indigo-200">${escapeHtml(content.status)}</span>
+            <span class="text-[9px] font-mono px-1.5 py-0.5 rounded border ${delayBadgeClass(content.delay_classification)}">${escapeHtml(content.delay_classification)}</span>
+            ${etaPart}
+          </div>`;
+      }
+      box.appendChild(el);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function askSupport(question) {
+      if (!state.order || !state.customer || !question.trim()) return;
+      appendChatMessage("user", question);
+      try {
+        const res = await apiFetch("/api/support/ask", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${state.customer.token}`,
+          },
+          body: JSON.stringify({ order_id: state.order.id, question }),
+        });
+        appendChatMessage("assistant", res);
+      } catch {}
+    }
+
+    $("chat-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = $("chat-input");
+      const q = input.value.trim();
+      if (!q) return;
+      input.value = "";
+      await askSupport(q);
+    });
+
+    document.querySelectorAll(".support-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        if (!state.order) {
+          showToast("Place an order first to ask support", "warn");
+          return;
+        }
+        askSupport(chip.dataset.chip);
+      });
+    });
+
+    function resetState(clearActors = true) {
+      stopSse();
+      stopOfferPolling();
+      if (state.autoPingTimer) {
+        clearInterval(state.autoPingTimer);
+        state.autoPingTimer = null;
+      }
+      $("toggle-autoping").checked = false;
+      state.order = null;
+      state.pendingOffer = null;
+      state.assignedRiderId = null;
+      state.sseCount = 0;
+      $("offer-status-box").classList.add("hidden");
+      $("sse-log").innerHTML = `<div class="text-slate-500 italic text-center py-10">Stream connects automatically when an order is placed.</div>`;
+      $("sse-event-count").textContent = "0 events";
+      $("chat-messages").innerHTML = `<div class="text-slate-500 italic text-center py-6">Ask about your order to inspect real Postgres + Redis state.</div>`;
+      renderEta(null);
+      if (clearActors) {
+        stopSwarm(true);
+        state.riders = [];
+        state.restaurant = null;
+        state.customer = null;
+        state.riderCoords = {};
+        state.cart = defaultCart();
+        $("cart-warning").classList.add("hidden");
+        clearMapMarkers();
+        map.setView([HYDERABAD_CENTER.lat, HYDERABAD_CENTER.lng], 13);
+      }
+      renderMenu();
+      renderActors();
+      renderStepper();
+      updateButtons();
+    }
+
+    $("btn-reset").addEventListener("click", () => resetState(true));
+
+    // Initial render
+    renderMenu();
+    renderStepper();
+    updateButtons();
+  </script>
+</body>
+</html>
