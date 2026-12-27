@@ -1,3 +1,5 @@
+import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -6,6 +8,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.config import settings
 from app.database import create_redis_client, engine, init_db
 from app.errors import register_exception_handlers
 from app.rate_limit import SlidingWindowRateLimitMiddleware
@@ -16,15 +19,41 @@ from app.routers import riders as riders_router
 from app.routers import support as support_router
 from app.routers import tracking as tracking_router
 
+logger = logging.getLogger("tomato.api")
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await init_db()
     redis_client = create_redis_client()
     app.state.redis = redis_client
+
+    worker_redis = None
+    worker_stop_event: asyncio.Event | None = None
+    worker_tasks: list[asyncio.Task[None]] = []
+    if settings.run_embedded_worker:
+        from app.worker import dispatch_loop, expiry_loop
+
+        worker_redis = create_redis_client()
+        worker_stop_event = asyncio.Event()
+        worker_tasks = [
+            asyncio.create_task(dispatch_loop(worker_redis, worker_stop_event)),
+            asyncio.create_task(expiry_loop(worker_redis, worker_stop_event)),
+        ]
+        logger.info("Started embedded dispatch_loop and expiry_loop background tasks")
+
     try:
         yield
     finally:
+        if worker_stop_event is not None:
+            worker_stop_event.set()
+        for task in worker_tasks:
+            task.cancel()
+        if worker_tasks:
+            await asyncio.gather(*worker_tasks, return_exceptions=True)
+            logger.info("Stopped embedded worker background tasks")
+        if worker_redis is not None:
+            await worker_redis.aclose()
         await redis_client.aclose()
         await engine.dispose()
 
